@@ -1,5 +1,6 @@
 //! Sumber data paket. `sim` selalu ada, `live` butuh fitur `live` (libpcap).
 
+pub mod replay;
 pub mod sim;
 
 #[cfg(feature = "live")]

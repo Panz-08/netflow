@@ -43,8 +43,13 @@ impl App {
             quit: false,
             mode,
             iface,
+            status_until: match &status {
+                // Status awal (mis. "Merekam ke ...") bertahan sampai diganti.
+                // Status yang datang saat aplikasi berjalan tetap memudar sendiri.
+                Some(_) => f64::INFINITY,
+                None => 0.0,
+            },
             status,
-            status_until: 0.0,
             contrast: false,
             show_help: false,
             belajar,
@@ -274,6 +279,27 @@ mod tests {
             app.lanes[lane_index(&app, LaneKind::Fixed(Proto::Other)).unwrap()].bytes_in,
             5000
         );
+    }
+
+    #[test]
+    fn initial_status_persists_until_replaced() {
+        let mut app = App::new(
+            "REPLAY".into(),
+            "sesi.ntfrec".into(),
+            false,
+            Some(("Memutar ulang sesi.ntfrec".into(), false)),
+        );
+        app.update(10.0);
+        assert!(app.status.is_some());
+
+        let mut app = App::new(
+            "REPLAY".into(),
+            "-".into(),
+            false,
+            Some(("Rekaman kosong".into(), true)),
+        );
+        app.update(10.0);
+        assert!(app.status.is_some());
     }
 
     #[test]

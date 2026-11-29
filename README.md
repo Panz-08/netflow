@@ -49,7 +49,7 @@ Stack-nya Rust + [ratatui](https://ratatui.rs) + tokio + libpcap.
 │ ↑ 192.168.1.10:42000 → 93.184.216.34:22   12.3 KB  8 pkt                     │
 │ Legenda  ● SSH   ● HTTPS   ● HTTP   ● DNS   ● Lainnya                        │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- ↑/↓ pilih   Spasi jeda   Enter detail   ? bantuan   q keluar                NetFlow v0.2 · Panz-08
+ ↑/↓ pilih   Spasi jeda   Enter detail   ? bantuan   q keluar                NetFlow v0.3 · Panz-08
 ```
 
 ### Bacanya gimana?
@@ -158,6 +158,37 @@ ntf --belajar
 Mode ini nampilin satu kalimat penjelasan tiap jalur, jadi murid nggak cuma lihat
 angka tapi juga tahu SSH, HTTPS, DNS itu buat apa.
 
+### Rekam & putar ulang
+
+Simpan sesi ke file teks `.ntfrec`, lalu putar ulang kapan saja tanpa menangkap
+paket lagi. Rekaman cuma berisi waktu, port, arah, ukuran, dan alamat `ip:port`;
+isi paketnya nggak disimpan.
+
+```bash
+# Rekam simulasi ke file
+ntf --record latihan.ntfrec
+
+# Rekam capture live sambil jalan
+sudo ntf wlan0 --filter "tcp port 22" --record ssh.ntfrec
+
+# Putar ulang, dua kali lebih cepat
+ntf --replay ssh.ntfrec --speed 2
+```
+
+Saat memutar ulang, mode di header berubah jadi `REPLAY` dan nama file tampil
+sebagai iface. Setelah selesai, aplikasi tetap terbuka supaya hasilnya bisa
+dilihat; tekan `q` untuk keluar. File kosong atau rusak cuma memunculkan pesan
+peringatan, aplikasi tetap jalan.
+
+Contoh isi file:
+
+```text
+# netflow-record 1
+# iface eth0
+# filter tcp port 22
+0.412	443	in	1200	93.184.216.34:40000	192.168.1.10:443
+```
+
 ### Opsi
 
 | Opsi | Buat apa |
@@ -165,6 +196,9 @@ angka tapi juga tahu SSH, HTTPS, DNS itu buat apa.
 | `ntf` | Simulasi, tanpa root |
 | `ntf <interface>` | Tangkap paket asli (butuh fitur `live` + izin capture) |
 | `--filter <bpf>` | Filter paket, contoh `tcp port 22` |
+| `--record <path>` | Rekam paket ke file `.ntfrec` sambil jalan |
+| `--replay <path>` | Putar ulang file rekaman tanpa menangkap paket |
+| `--speed <x>` | Kecepatan putar ulang, default `1.0`; hanya dengan `--replay` |
 | `--list` | Daftar interface + alamat IP |
 | `--belajar` | Tampilkan penjelasan singkat tiap jalur |
 | `--sim` | Paksa mode simulasi |
@@ -196,6 +230,8 @@ jalur: byte masuk, byte keluar, jumlah paket, dan laju saat snapshot.
 - Panel detail: sparkline 60 detik, 5 koneksi teratas, sesi SSH, dan IP remote
   yang paling banyak ngirim.
 - Layar detail penuh, mode kontras, bantuan, ekspor CSV, mode belajar.
+- Rekam sesi ke `.ntfrec` (`--record`) dan putar ulang (`--replay`, `--speed`).
+- Format rekaman teks yang bisa dibaca manusia, lengkap dengan header iface/filter.
 - Masih enak dipakai di terminal 80x24. Kalau jalurnya kebanyakan, tampilannya
   gulir otomatis dan ada penanda "↓ n jalur lagi".
 - Parser pcap: Ethernet, VLAN 802.1Q/QinQ, IPv4, IPv6, TCP/UDP, plus Linux SLL
@@ -251,9 +287,11 @@ netflow/
     ├── model.rs       Proto, PacketEvent, Particle, Flow, Lane
     ├── theme.rs       semua warna + mode kontras
     ├── export.rs      snapshot CSV
+    ├── record.rs      format rekaman .ntfrec + parser
     ├── source/
     │   ├── mod.rs
     │   ├── sim.rs     lalu lintas simulasi
+    │   ├── replay.rs  pemutaran ulang rekaman
     │   └── live.rs    libpcap + parser IPv4/IPv6/VLAN/SLL
     └── ui/
         ├── mod.rs     layout: header, detail, footer, bantuan
@@ -261,7 +299,8 @@ netflow/
         └── pipes.rs   gambar selang dan bola
 ```
 
-Alurnya sederhana: sumber data kirim `SourceEvent` lewat channel tokio,
+Alurnya sederhana: sumber data kirim `SourceEvent` lewat channel tokio, satu task
+forwarder meneruskannya ke UI (sekaligus menulis rekaman kalau `--record`),
 `App::on_packet` bikin bola di jalur yang cocok, `App::update` gerakin bola tiap
 tick dan hitung throughput tiap detik, lalu `ui::draw` menggambar.
 
@@ -274,7 +313,8 @@ cargo clippy --all-targets --features live
 ```
 
 Unit test-nya nyakup `Lane::step`, `Lane::roll`, `Proto::from_port`, routing jalur
-dinamis, parser IPv4/IPv6/VLAN/SLL, dan format tanggal CSV.
+dinamis, parser IPv4/IPv6/VLAN/SLL, format tanggal CSV, serta roundtrip rekaman
+`.ntfrec` termasuk IPv4, IPv6, endpoint kosong, dan file rusak.
 
 ### Parser pcap
 
@@ -314,6 +354,7 @@ sepi 30 detik supaya layar nggak penuh.
 - [x] Kontras tinggi, bantuan, tahan terminal kecil
 - [x] Ekspor CSV + mode belajar
 - [x] Binary `ntf` + installer
+- [x] Rekam sesi + putar ulang (`.ntfrec`)
 - [ ] Paket `.deb`
 - [ ] Mode baca file `.pcap` buat bahan praktik
 

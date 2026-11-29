@@ -3,6 +3,30 @@
 Semua perubahan penting di NetFlow dicatat di sini.
 Formatnya santai, nggak harus rapi banget yang penting jelas.
 
+## v0.3.0 — 2026-11-29
+
+Rekam sesi dan putar ulang.
+
+### Rekam & putar ulang
+
+- Format teks `.ntfrec` dengan header `# netflow-record 1`, iface, dan filter.
+- `--record <path>` merekam semua paket yang tampil di UI, baik simulasi maupun
+  capture live, lewat task forwarder supaya sumber data tetap bersih.
+- `--replay <path>` memutar ulang rekaman tanpa menangkap paket; mode header
+  berubah jadi `REPLAY` dan nama file tampil sebagai iface.
+- `--speed <x>` mengatur pengali kecepatan putar ulang (default `1.0`).
+- Endpoint ditulis `ip:port`, IPv6 `[ip]:port`, dan `-` kalau tidak ada.
+- Parser rekaman menyebut nomor baris kalau file rusak; file kosong atau rusak
+  cuma memunculkan peringatan, aplikasi tetap jalan.
+- Status header saat merekam dan ringkasan saat pemutaran selesai.
+
+### Lain-lain
+
+- Versi naik ke 0.3.0.
+- README dan overlay bantuan menyebut fitur rekam/putar ulang.
+- 29 unit test, termasuk roundtrip rekaman, pemutaran ulang, dan validasi
+  argumen CLI.
+
 ## v0.2.0 — 2026-11-24
 
 Rilis publik pertama.

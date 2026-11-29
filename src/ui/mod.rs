@@ -114,10 +114,10 @@ fn header(f: &mut Frame, area: Rect, app: &App) {
     let accent = Style::default()
         .fg(theme::boost(theme::ACCENT, app.contrast))
         .add_modifier(Modifier::BOLD);
-    let mode_color = if app.mode == "LIVE" {
-        theme::boost(theme::OK, app.contrast)
-    } else {
-        theme::boost(theme::WARN, app.contrast)
+    let mode_color = match app.mode.as_str() {
+        "LIVE" => theme::boost(theme::OK, app.contrast),
+        "REPLAY" => theme::boost(theme::ACCENT, app.contrast),
+        _ => theme::boost(theme::WARN, app.contrast),
     };
     let warn_color = Style::default().fg(theme::boost(theme::WARN, app.contrast));
     let ok_color = Style::default().fg(theme::boost(theme::OK, app.contrast));
@@ -248,7 +248,10 @@ fn footer(f: &mut Frame, area: Rect, full: bool) {
             Span::styled("keluar", dim),
         ])
     };
-    let right = Line::from(Span::styled("NetFlow v0.2 · Panz-08 ", dim));
+    let right = Line::from(Span::styled(
+        format!("NetFlow v{} · Panz-08 ", env!("CARGO_PKG_VERSION")),
+        dim,
+    ));
     f.render_widget(Paragraph::new(left), area);
     f.render_widget(Paragraph::new(right).alignment(Alignment::Right), area);
 }
@@ -330,6 +333,14 @@ fn help(f: &mut Frame) {
             Span::styled("keluar", text),
         ]),
         Line::raw(""),
+        Line::from(vec![
+            Span::styled(" rekam      ", key),
+            Span::styled("ntf --record sesi.ntfrec", text),
+        ]),
+        Line::from(vec![
+            Span::styled(" putar      ", key),
+            Span::styled("ntf --replay sesi.ntfrec --speed 2", text),
+        ]),
         Line::from(Span::styled(
             "Jalur port lain muncul saat ramai, lalu memudar setelah sepi.",
             dim,

@@ -4,12 +4,14 @@ mod app;
 mod cli;
 mod export;
 mod model;
+mod record;
 mod source;
 mod theme;
 mod ui;
 
 use std::{
     io,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -17,7 +19,7 @@ use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures::StreamExt;
 use tokio::sync::mpsc;
 
-use crate::{app::App, source::SourceEvent};
+use crate::{app::App, record::Recorder, source::SourceEvent};
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
@@ -42,13 +44,23 @@ async fn main() -> io::Result<()> {
         return Ok(());
     }
 
-    let (tx, mut rx) = mpsc::channel::<SourceEvent>(1024);
-    let (mode, iface, status) = start_source(tx, &args);
-    let mut app = App::new(mode, iface, args.belajar, status);
+    // Sumber data menulis ke channel perantara; forwarder yang meneruskan ke UI
+    // sekaligus merekam kalau `--record` aktif.
+    let (source_tx, source_rx) = mpsc::channel::<SourceEvent>(1024);
+    let (mode, iface, status) = start_source(source_tx, &args);
 
+    let (tx, mut rx) = mpsc::channel::<SourceEvent>(1024);
+    let (status, recorder) = open_recording(&args, &mode, &iface, status);
+    let forwarder = tokio::spawn(forward(source_rx, tx, recorder));
+
+    let mut app = App::new(mode, iface, args.belajar, status);
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &mut app, &mut rx).await;
     ratatui::restore();
+
+    // Tutup channel UI supaya forwarder berhenti dan sempat flush rekaman.
+    drop(rx);
+    let _ = tokio::time::timeout(Duration::from_millis(500), forwarder).await;
     result
 }
 
@@ -120,6 +132,9 @@ fn start_source(
     tx: mpsc::Sender<SourceEvent>,
     args: &cli::Args,
 ) -> (String, String, Option<(String, bool)>) {
+    if let Some(path) = &args.replay {
+        return start_replay(tx, path, args.speed);
+    }
     if args.sim {
         start_sim(tx);
         return ("SIMULASI".into(), "-".into(), None);
@@ -130,6 +145,117 @@ fn start_source(
             start_sim(tx);
             ("SIMULASI".into(), "-".into(), None)
         }
+    }
+}
+
+fn start_replay(
+    tx: mpsc::Sender<SourceEvent>,
+    path: &str,
+    speed: f64,
+) -> (String, String, Option<(String, bool)>) {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(path)
+        .to_string();
+
+    match record::read(path) {
+        Ok(recording) => {
+            let total = recording.packets.len();
+            if total == 0 {
+                return (
+                    "REPLAY".into(),
+                    name,
+                    Some((format!("Rekaman kosong: {path}"), true)),
+                );
+            }
+            let status = Some((
+                format!("Memutar ulang {path} ({total} paket, {speed}x)"),
+                false,
+            ));
+            tokio::spawn(source::replay::run(tx, recording.packets, speed));
+            ("REPLAY".into(), name, status)
+        }
+        Err(err) => (
+            "REPLAY".into(),
+            name,
+            Some((format!("Gagal memutar {path}: {err}"), true)),
+        ),
+    }
+}
+
+/// Buat recorder kalau `--record` aktif. Header memakai iface/filter yang benar-benar
+/// dipakai sumber data, bukan sekadar argumen yang mungkin diabaikan.
+fn open_recording(
+    args: &cli::Args,
+    mode: &str,
+    iface: &str,
+    status: Option<(String, bool)>,
+) -> (Option<(String, bool)>, Option<Recorder>) {
+    let Some(path) = &args.record else {
+        return (status, None);
+    };
+    let filter = if mode == "LIVE" {
+        args.filter.as_deref()
+    } else {
+        None
+    };
+    let warn = status.as_ref().is_some_and(|(_, warn)| *warn);
+    let prefix = status
+        .as_ref()
+        .map(|(text, _)| format!("{text} | "))
+        .unwrap_or_default();
+    match Recorder::create(path, iface, filter) {
+        Ok(recorder) => (
+            Some((format!("{prefix}Merekam ke {path}"), warn)),
+            Some(recorder),
+        ),
+        Err(err) => (
+            Some((format!("{prefix}Gagal merekam ke {path}: {err}"), true)),
+            None,
+        ),
+    }
+}
+
+/// Teruskan event sumber ke UI dan rekam paketnya bila recorder tersedia.
+async fn forward(
+    mut source: mpsc::Receiver<SourceEvent>,
+    ui: mpsc::Sender<SourceEvent>,
+    mut recorder: Option<Recorder>,
+) {
+    // Clone dipakai hanya untuk mendeteksi channel UI ditutup (mis. pengguna `q`).
+    let closer = ui.clone();
+
+    loop {
+        tokio::select! {
+            _ = closer.closed() => break,
+            event = source.recv() => {
+                let Some(event) = event else { break };
+
+                let mut write_error = None;
+                if let SourceEvent::Packet(packet) = &event {
+                    if let Some(rec) = recorder.as_mut() {
+                        if let Err(err) = rec.record(packet) {
+                            write_error = Some(err);
+                        }
+                    }
+                }
+                if let Some(err) = write_error {
+                    recorder = None;
+                    let _ = ui
+                        .send(SourceEvent::status(format!("Rekaman berhenti: {err}"), true))
+                        .await;
+                }
+
+                if ui.send(event).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
+    if let Some(rec) = recorder.as_mut() {
+        let _ = rec.flush();
     }
 }
 
