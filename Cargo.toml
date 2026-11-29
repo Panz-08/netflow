@@ -1,6 +1,6 @@
 [package]
 name = "netflow"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 authors = ["Panz-08", "Nakki-Kun"]
 description = "NetFlow - analisis jalur data di port, tampil sebagai selang dan bola yang bergerak"
